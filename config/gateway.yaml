@@ -1,0 +1,78 @@
+server:
+  port: 8080
+  read_timeout: 10s
+  write_timeout: 10s
+  shutdown_timeout: 30s
+
+redis:
+  addr: "redis:6379"      # Use "localhost:6379" for local dev without Docker
+  password: ""
+  db: 0
+
+auth:
+  # !! Development secret only — rotate in production via secrets manager !!
+  jwt_secret: "super-secret-dev-key-change-in-production-32chars"
+  api_keys:
+    - key: "ak_mobile_app_12345"
+      name: "mobile-app"
+      user_id: "svc_mobile"
+    - key: "ak_web_client_67890"
+      name: "web-client"
+      user_id: "svc_web"
+    - key: "ak_test_harness_abcde"
+      name: "test-harness"
+      user_id: "svc_test"
+
+# Global fallback limits (used when a route has no rate_limit block)
+defaults:
+  algorithm: sliding_window
+  requests: 100
+  window: 1m
+
+# Routes are matched in order — put more specific paths first.
+routes:
+  # ── Users Service ─────────────────────────────────────────────────────────
+  - id: "users"
+    path: "/api/users"
+    target: "http://users-service:8081"
+    strip_prefix: true   # /api/users/123 → /users/123 on the upstream
+    rate_limit:
+      algorithm: sliding_window
+      requests: 60        # 60 req/min route-wide (anonymous / unrecognised identity)
+      window: 1m
+      per_user:
+        requests: 120     # authenticated users get double the limit
+        window: 1m
+      per_api_key:
+        requests: 300     # service-to-service clients get 5×
+        window: 1m
+
+  # ── Orders Service ────────────────────────────────────────────────────────
+  # Uses token bucket to allow short bursts (e.g. checkout flow sends 3-4 rapid calls)
+  - id: "orders"
+    path: "/api/orders"
+    target: "http://orders-service:8082"
+    strip_prefix: true
+    rate_limit:
+      algorithm: token_bucket
+      requests: 30        # refill rate: 30 tokens / min = 0.5 token/sec
+      window: 1m
+      burst_size: 10      # can burst up to 10 requests instantly
+      per_user:
+        requests: 60
+        window: 1m
+        burst_size: 15
+
+  # ── Products Service ──────────────────────────────────────────────────────
+  # Public read-heavy endpoint — higher limits, no per-user override needed
+  - id: "products"
+    path: "/api/products"
+    target: "http://products-service:8083"
+    strip_prefix: true
+    rate_limit:
+      algorithm: sliding_window
+      requests: 200
+      window: 1m
+      per_api_key:
+        requests: 1000
+        window: 1m

@@ -1,0 +1,73 @@
+version: "3.9"
+
+services:
+  # ── Redis ────────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: rl-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --save "" --appendonly no   # in-memory only for dev
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ── API Gateway ───────────────────────────────────────────────────────────────
+  gateway:
+    build:
+      context: .
+      dockerfile: docker/gateway.Dockerfile
+    container_name: rl-gateway
+    ports:
+      - "8080:8080"
+    volumes:
+      # Mount config so hot-reload works without rebuilding the image
+      - ./config:/app/config:ro
+    environment:
+      GATEWAY_CONFIG: /app/config/gateway.yaml
+    depends_on:
+      redis:
+        condition: service_healthy
+      users-service:
+        condition: service_started
+      orders-service:
+        condition: service_started
+      products-service:
+        condition: service_started
+    restart: on-failure
+
+  # ── Mock Backend Services ─────────────────────────────────────────────────────
+  users-service:
+    build:
+      context: .
+      dockerfile: docker/mockserver.Dockerfile
+    container_name: rl-users
+    environment:
+      SERVICE_NAME: users
+      PORT: "8081"
+    ports:
+      - "8081:8081"
+
+  orders-service:
+    build:
+      context: .
+      dockerfile: docker/mockserver.Dockerfile
+    container_name: rl-orders
+    environment:
+      SERVICE_NAME: orders
+      PORT: "8082"
+    ports:
+      - "8082:8082"
+
+  products-service:
+    build:
+      context: .
+      dockerfile: docker/mockserver.Dockerfile
+    container_name: rl-products
+    environment:
+      SERVICE_NAME: products
+      PORT: "8083"
+    ports:
+      - "8083:8083"
